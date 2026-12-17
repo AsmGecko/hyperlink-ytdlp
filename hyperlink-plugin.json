@@ -2,7 +2,7 @@
   "id": "ytdlp",
   "name": "yt-dlp",
   "about": "SoundCloud, YouTube and Mixcloud as sources.",
-  "version": "1.0",
+  "version": "1.1",
   "api": 1,
   "requirements": ["yt-dlp[default]", "ytmusicapi", "deno"]
 }

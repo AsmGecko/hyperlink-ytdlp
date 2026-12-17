@@ -33,7 +33,8 @@ class YouTube(YtDlp):
     def __init__(self, name, root, **options):
         super().__init__(name, root, **options)
         self.lock = threading.Lock()
-        self.idle = {MUSIC_TIMEOUT: [], SUGGEST_TIMEOUT: []}     # the clients of YouTube Music nobody uses now
+        self.idle = []                      # the clients of YouTube Music nobody uses now
+        self.typing, self.typist = threading.Lock(), None       # the one kept for suggestions
 
     # -- YouTube ------------------------------------------------------------------
 
@@ -82,17 +83,17 @@ class YouTube(YtDlp):
     # -- YouTube Music ------------------------------------------------------------
 
     @contextlib.contextmanager
-    def music(self, timeout=MUSIC_TIMEOUT):
+    def music(self):
         """A client for one use, as no two threads share one. Kept for the next: a new one first asks for
         YouTube Music's page, half a second on the box."""
         with self.lock:
-            client = self.idle[timeout].pop() if self.idle[timeout] else None
-        client = client or new_client(timeout)
+            client = self.idle.pop() if self.idle else None
+        client = client or new_client(MUSIC_TIMEOUT)
         try:
             yield client
         finally:
             with self.lock:
-                self.idle[timeout].append(client)
+                self.idle.append(client)
 
     def songs(self, rows):
         """YouTube Music's rows as tracks, of those it plays here."""
@@ -106,19 +107,20 @@ class YouTube(YtDlp):
 
     def suggest(self, text):
         """The phrases YouTube Music suggests (carl: carly rae jepsen, carl cox), and the artists and songs it
-        shows with them. Those come through ytmusicapi's own parser, which is no public interface."""
-        from ytmusicapi.parsers.search import parse_search_result, parse_search_suggestions
-        with self.music(SUGGEST_TIMEOUT) as music:
-            got = music._send_request('music/get_search_suggestions', {'input': text})
+        shows with them. Those come through ytmusicapi's own parser, which is no public interface.
+        All letters share a client: a second one would be a second late while the first is being made."""
+        from ytmusicapi.parsers.search import parse_search_result
+        with self.typing:
+            self.typist = self.typist or new_client(SUGGEST_TIMEOUT)
+            got = self.typist._send_request('music/get_search_suggestions', {'input': text})
+        phrases = [''.join(run['text'] for run in row['suggestion']['runs'])
+                   for row in within(got, 'searchSuggestionRenderer')]
         try:
-            rows = [parse_search_result(row['musicResponsiveListItemRenderer'], None, None)
-                    for section in got['contents'][1:]
-                    for row in section['searchSuggestionsSectionRenderer']['contents']
-                    if 'musicResponsiveListItemRenderer' in row]
+            rows = [parse_search_result(row, None, None) for row in within(got, 'musicResponsiveListItemRenderer')]
         except (KeyError, IndexError, TypeError):       # it changes without notice: the phrases still do
             rows = []
         artists = [row['artist'] for row in rows if row.get('resultType') == 'artist' and row.get('artist')]
-        return (parse_search_suggestions(got, False) + artists,
+        return (phrases + artists,
                 self.songs(row for row in rows if row.get('resultType') in ('song', 'video')))
 
     def top(self, text):
@@ -143,6 +145,16 @@ def new_client(timeout):
     session = requests.Session()
     session.request = functools.partial(session.request, timeout=timeout)
     return YTMusic(requests_session=session)
+
+
+def within(got, name):
+    """Every `name` in an answer, however deep: YouTube Music lays suggestions out in another way for
+    one visitor in so many, and a client stays the visitor it is."""
+    for key, value in got.items() if isinstance(got, dict) else enumerate(got) if isinstance(got, list) else ():
+        if key == name:
+            yield value
+        else:
+            yield from within(value, name)
 
 
 def views(text):

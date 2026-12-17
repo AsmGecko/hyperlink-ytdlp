@@ -118,6 +118,18 @@ def test_search_gives_the_hits_as_tracks_to_fetch(root):
     assert [item.name for item in SoundCloud('SC', str(root)).search('locked')] == ['First']
 
 
+def test_suggestions_are_read_in_both_ways_youtube_music_lays_them_out(root, monkeypatch):
+    phrase = {'searchSuggestionRenderer': {'suggestion': {'runs': [{'text': 'amy', 'bold': True}, {'text': ' winehouse'}]}}}
+    artist = {'musicResponsiveListItemRenderer': {'resultType': 'artist', 'artist': 'Amy Macdonald'}}
+    monkeypatch.setitem(sys.modules, 'ytmusicapi.parsers.search',
+                        types.SimpleNamespace(parse_search_result=lambda row, *_: row))
+    for contents in ([{'searchSuggestionsSectionRenderer': {'contents': [row]}} for row in (phrase, artist)],
+                     [{'sectionListRenderer': {'contents': [{'musicShelfRenderer': {'contents': [phrase, artist]}}]}}]):
+        source = YouTube('YT', str(root))
+        source.typist = types.SimpleNamespace(_send_request=lambda *_, contents=contents: {'contents': contents})
+        assert source.suggest('amy') == (['amy winehouse', 'Amy Macdonald'], [])
+
+
 def test_a_fetched_track_is_a_whole_file_and_still_listed_after_a_restart(root):
     source = YouTube('YT', str(root))
     item, seen = source.search('acid')[0], []
